@@ -142,6 +142,24 @@
   ],
   "workflow_definitions": [
     {
+      "path": ".github/workflows/dependabot-automerge.yml",
+      "jobs": [
+        {
+          "job": "merge",
+          "condition": "vars.DEPENDABOT_AUTOMERGE_ENABLED == 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' ||\n (github.event.workflow_run.event == 'pull_request' &&\n  github.event.workflow_run.actor.id == 49699333 &&\n  github.event.workflow_run.conclusion == 'success'))",
+          "runs_on": "ubuntu-24.04",
+          "steps": [
+            {
+              "name": null,
+              "run": null,
+              "uses": "zixcel/zixcel-repository-security/.github/actions/dependabot-merge@821a96bb26cc41ee6adf5cf54c0532c47d522ce3",
+              "condition": null
+            }
+          ]
+        }
+      ]
+    },
+    {
       "path": ".github/workflows/oss-policy.yml",
       "jobs": [
         {
@@ -150,26 +168,56 @@
           "runs_on": "ubuntu-latest",
           "steps": [
             {
-              "name": null,
-              "run": null,
-              "uses": "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+              "name": "Set policy build target directory",
+              "run": "printf 'CARGO_TARGET_DIR=%s\\n' \"$RUNNER_TEMP/zixcel-policy-target\" >> \"$GITHUB_ENV\"",
+              "uses": null,
               "condition": null
             },
             {
-              "name": "Verify repository policy",
-              "run": "python3 .github/oss-policy-check.py",
+              "name": null,
+              "run": null,
+              "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+              "condition": null
+            },
+            {
+              "name": "Checkout immutable shared Rust policy source",
+              "run": null,
+              "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+              "condition": null
+            },
+            {
+              "name": "Install declared Rust toolchain",
+              "run": "rustup toolchain install 1.97.1 --profile minimal --component clippy",
+              "uses": null,
+              "condition": null
+            },
+            {
+              "name": "Audit exact shared dependency lock",
+              "run": "set -euo pipefail\naudit_dir=\"$(mktemp -d \"$RUNNER_TEMP/policy-audit.XXXXXX\")\"\nasset=cargo-audit-x86_64-unknown-linux-gnu-v0.23.0\ncurl --disable --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \\\n  \"https://github.com/rustsec/rustsec/releases/download/cargo-audit/v0.23.0/$asset.tgz\" \\\n  --output \"$audit_dir/audit.tgz\"\nprintf '%s  %s\\n' b77993532b253fcbf550996d7716465ec3d734d4e74e7f87bfb65a19add0fb59 \"$audit_dir/audit.tgz\" | sha256sum --check --strict\ntar -xOzf \"$audit_dir/audit.tgz\" \"$asset/cargo-audit\" > \"$audit_dir/cargo-audit\"\nchmod 700 \"$audit_dir/cargo-audit\"\n\"$audit_dir/cargo-audit\" audit --deny warnings --file policy-source/Cargo.lock\n",
               "uses": null,
               "condition": null
             },
             {
               "name": "Verify policy regression tests",
-              "run": "cd .github && python3 -m unittest discover -s policy-tests",
+              "run": "cargo +1.97.1 test --locked --manifest-path policy-source/Cargo.toml --test oss_topology",
               "uses": null,
               "condition": null
             },
             {
               "name": "Check policy types",
-              "run": "python3 -m venv \"$RUNNER_TEMP/policy-types\"\n\"$RUNNER_TEMP/policy-types/bin/pip\" install -r .github/policy/requirements.txt\n\"$RUNNER_TEMP/policy-types/bin/mypy\" --strict .github/policy .github/oss-policy-check.py .github/policy-tests\n",
+              "run": "cargo +1.97.1 clippy --locked --manifest-path policy-source/Cargo.toml --all-targets -- -D warnings",
+              "uses": null,
+              "condition": null
+            },
+            {
+              "name": "Build pinned Rust policy tool",
+              "run": "cargo +1.97.1 build --locked --release --manifest-path policy-source/Cargo.toml --bin zixcel-repository-security",
+              "uses": null,
+              "condition": null
+            },
+            {
+              "name": "Verify repository policy",
+              "run": "\"$CARGO_TARGET_DIR/release/zixcel-repository-security\" check-oss-policy --topology-v1 --root \"$GITHUB_WORKSPACE/document\"",
               "uses": null,
               "condition": null
             }
@@ -225,12 +273,214 @@
               "name": "Pack exact source distributions without lifecycle hooks",
               "run": "mkdir outgoing\nnpm pack --ignore-scripts --json --pack-destination \"$GITHUB_WORKSPACE/outgoing\"\n(cd packages/document-html && npm pack --ignore-scripts --json --pack-destination \"$GITHUB_WORKSPACE/outgoing\")\n(cd packages/document-markdown && npm pack --ignore-scripts --json --pack-destination \"$GITHUB_WORKSPACE/outgoing\")\nprintf '%s\\n' \"$GITHUB_SHA\" > outgoing/source-sha.txt\n(cd outgoing && sha256sum ./*.tgz > SHA256SUMS)\n",
               "uses": null,
+              "condition": "matrix.node == '24.22.1'"
+            },
+            {
+              "name": null,
+              "run": null,
+              "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+              "condition": "matrix.node == '24.22.1'"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "path": ".github/workflows/publish-npm.yml",
+      "jobs": [
+        {
+          "job": "contract",
+          "condition": null,
+          "runs_on": "ubuntu-24.04",
+          "steps": [
+            {
+              "name": null,
+              "run": null,
+              "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+              "condition": null
+            },
+            {
+              "name": null,
+              "run": "python3 .github/scripts/test_release_plan.py\npython3 .github/scripts/test_archive_binding.py\npython3 .github/scripts/test_stage_notification.py\n",
+              "uses": null,
+              "condition": null
+            }
+          ]
+        },
+        {
+          "job": "prepare",
+          "condition": "github.event_name != 'pull_request' && github.ref_type == 'tag' && github.event.repository.private == false",
+          "runs_on": "ubuntu-24.04",
+          "steps": [
+            {
+              "name": null,
+              "run": null,
+              "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+              "condition": null
+            },
+            {
+              "name": "Admit the exact tag and successful default-branch CI",
+              "run": "python3 .github/scripts/release_plan.py npm",
+              "uses": null,
+              "condition": null
+            },
+            {
+              "name": null,
+              "run": null,
+              "uses": "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1",
+              "condition": null
+            },
+            {
+              "name": null,
+              "run": "npm install --global --ignore-scripts npm@12.2.0 pnpm@10.29.3",
+              "uses": null,
+              "condition": null
+            },
+            {
+              "name": "Build and pack the selected package without publication identity",
+              "run": "set -euo pipefail\nif test -f \"$INSTALL_DIRECTORY/pnpm-lock.yaml\"; then\n  pnpm --dir \"$INSTALL_DIRECTORY\" install --frozen-lockfile --ignore-scripts\n  pnpm --dir \"$INSTALL_DIRECTORY\" -r --include-workspace-root --if-present run build\nelif test -f \"$INSTALL_DIRECTORY/package-lock.json\"; then\n  npm --prefix \"$INSTALL_DIRECTORY\" ci --ignore-scripts\n  npm --prefix \"$INSTALL_DIRECTORY\" run build --if-present\nelse\n  echo 'A committed dependency lock is required'; exit 1\nfi\ngit diff --exit-code\nmkdir -p \"$RUNNER_TEMP/npm-release\"\nnpm_config_ignore_scripts=true pnpm --dir \"$PACKAGE_DIRECTORY\" pack --pack-destination \"$RUNNER_TEMP/npm-release\"\n",
+              "uses": null,
+              "condition": null
+            },
+            {
+              "name": "Bind archive identity and digest",
+              "run": "python3 .github/scripts/archive_binding.py prepare npm \"$RUNNER_TEMP/npm-release\"",
+              "uses": null,
               "condition": null
             },
             {
               "name": null,
               "run": null,
               "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+              "condition": null
+            }
+          ]
+        },
+        {
+          "job": "publish",
+          "condition": "vars.REGISTRY_PUBLISH_ENABLED == 'true'",
+          "runs_on": "ubuntu-24.04",
+          "steps": [
+            {
+              "name": null,
+              "run": null,
+              "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+              "condition": null
+            },
+            {
+              "name": null,
+              "run": null,
+              "uses": "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1",
+              "condition": null
+            },
+            {
+              "name": null,
+              "run": "npm install --global --ignore-scripts npm@12.2.0",
+              "uses": null,
+              "condition": null
+            },
+            {
+              "name": null,
+              "run": null,
+              "uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+              "condition": null
+            },
+            {
+              "name": "Verify the exact prepared archive",
+              "run": "python3 .github/scripts/archive_binding.py verify npm \"$RUNNER_TEMP/npm-release\"",
+              "uses": null,
+              "condition": null
+            },
+            {
+              "name": "Publish through the repository Trusted Publisher",
+              "run": "set -euo pipefail\nif test \"$PUBLICATION_MODE\" = direct; then\n  npm publish \"$RUNNER_TEMP/npm-release/$ARCHIVE_NAME\" --access public --provenance --ignore-scripts --registry=https://registry.npmjs.org\n  python3 .github/scripts/archive_binding.py registry npm \"$RUNNER_TEMP/npm-release\"\nelif test -z \"$PUBLICATION_MODE\" || test \"$PUBLICATION_MODE\" = stage; then\n  npm stage publish \"$RUNNER_TEMP/npm-release/$ARCHIVE_NAME\" --access public --provenance --ignore-scripts --json --registry=https://registry.npmjs.org > \"$RUNNER_TEMP/npm-stage-response.json\"\n  python3 .github/scripts/stage_notification.py \"$RUNNER_TEMP/npm-release\" \"$RUNNER_TEMP/npm-stage-response.json\"\n  rm -f \"$RUNNER_TEMP/npm-stage-response.json\"\nelse\n  echo 'Unknown NPM_PUBLICATION_MODE'; exit 1\nfi\ncat \"$RUNNER_TEMP/npm-release/release-receipt.json\" >> \"$GITHUB_STEP_SUMMARY\"\n",
+              "uses": null,
+              "condition": null
+            },
+            {
+              "name": null,
+              "run": null,
+              "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+              "condition": "steps.publication.outputs.stage-id != ''"
+            }
+          ]
+        },
+        {
+          "job": "notify",
+          "condition": "needs.publish.outputs.stage-id != ''",
+          "runs_on": "ubuntu-24.04",
+          "steps": [
+            {
+              "name": null,
+              "run": null,
+              "uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+              "condition": null
+            },
+            {
+              "name": "Notify the owner issue queue without npm credentials or approval authority",
+              "run": "set -euo pipefail\ncount=$(gh issue list --repo \"$GITHUB_REPOSITORY\" --state all --search \"$STAGE_ID in:body\" --json number --jq 'length')\nif test \"$count\" = 0; then\n  gh issue create --repo \"$GITHUB_REPOSITORY\" --title \"[npm stage] Review $STAGE_ID\" --body-file \"$RUNNER_TEMP/npm-stage-notice/notice.md\"\nfi\ncat \"$RUNNER_TEMP/npm-stage-notice/notice.md\" >> \"$GITHUB_STEP_SUMMARY\"\n",
+              "uses": null,
+              "condition": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "path": ".github/workflows/reconcile-npm-stages.yml",
+      "jobs": [
+        {
+          "job": "verify-source",
+          "condition": null,
+          "runs_on": "ubuntu-24.04",
+          "steps": [
+            {
+              "name": null,
+              "run": null,
+              "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+              "condition": null
+            },
+            {
+              "name": null,
+              "run": null,
+              "uses": "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1",
+              "condition": null
+            },
+            {
+              "name": null,
+              "run": "node --test .github/scripts/test_reconcile_stage.mts",
+              "uses": null,
+              "condition": null
+            }
+          ]
+        },
+        {
+          "job": "reconcile",
+          "condition": "github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch && github.event.repository.private == false",
+          "runs_on": "ubuntu-24.04",
+          "steps": [
+            {
+              "name": null,
+              "run": null,
+              "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+              "condition": null
+            },
+            {
+              "name": null,
+              "run": null,
+              "uses": "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1",
+              "condition": null
+            },
+            {
+              "name": null,
+              "run": "npm install --global --ignore-scripts npm@12.2.0",
+              "uses": null,
+              "condition": null
+            },
+            {
+              "name": "Verify public package bytes and Sigstore provenance before closing exact notices",
+              "run": "node .github/scripts/reconcile_stage.mts",
+              "uses": null,
               "condition": null
             }
           ]
@@ -248,7 +498,7 @@
             {
               "name": null,
               "run": null,
-              "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+              "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
               "condition": null
             },
             {
